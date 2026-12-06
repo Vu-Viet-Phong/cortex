@@ -23,6 +23,33 @@ const STARTER_PROMPTS = [
   "Giải thích cách hoạt động của Hybrid RAG trong Cortex",
 ];
 
+function renderInlineMarkdown(text: string) {
+  return text.split("\n").map((line, lIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+    return (
+      <p key={lIdx} className={line.trim() ? "mb-1.5 last:mb-0" : "h-2"}>
+        {parts.map((part, pIdx) => {
+          if (part.startsWith("**") && part.endsWith("**")) {
+            return (
+              <strong key={pIdx} className="font-semibold text-white">
+                {part.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (part.startsWith("*") && part.endsWith("*")) {
+            return (
+              <em key={pIdx} className="italic text-sky-200">
+                {part.slice(1, -1)}
+              </em>
+            );
+          }
+          return <span key={pIdx}>{part}</span>;
+        })}
+      </p>
+    );
+  });
+}
+
 export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -129,7 +156,7 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
                   </div>
                 )}
 
-                <div className="whitespace-pre-wrap">{m.text}</div>
+                <div>{m.role === "assistant" ? renderInlineMarkdown(m.text) : m.text}</div>
 
                 {m.citations && m.citations.length > 0 && (
                   <div className="pt-2 border-t border-white/10 space-y-1.5">

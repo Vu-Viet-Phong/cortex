@@ -105,9 +105,9 @@ export function KnowledgeGraphView({ onOpenPage }: KnowledgeGraphViewProps) {
             draggable: true,
             categories,
             force: {
-              repulsion: 340,
-              edgeLength: [90, 170],
-              gravity: 0.08,
+              repulsion: 950,
+              edgeLength: [150, 240],
+              gravity: 0.04,
             },
             label: {
               show: true,
