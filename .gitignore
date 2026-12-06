@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# Local SQLite database (contains user notes & optional local API keys)
+*.db
+*.sqlite
+*.sqlite3
+
+# Secrets & env
+.env
+.env.local
+.DS_Store
+Thumbs.db
