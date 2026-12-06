@@ -12,14 +12,29 @@ class BlockItem(BaseModel):
     content: str = ""
     checked: Optional[bool] = None
     language: Optional[str] = None
+    details: Optional[str] = None
+    caption: Optional[str] = None
+    rows: Optional[List[List[str]]] = None
+
+
+class DatabaseTaskItem(BaseModel):
+    id: str
+    title: str
+    status: str = "To Do"  # To Do | In Progress | Done
+    priority: str = "Medium"  # High | Medium | Low
+    due_date: str = ""
+    tag: str = "general"
+    notes: str = ""
 
 
 class PageCreateRequest(BaseModel):
     title: str = Field(default="Untitled", max_length=256)
     icon: str = Field(default="📝", max_length=32)
+    page_type: str = Field(default="note", pattern="^(note|database|daily)$")
     cover_gradient: Optional[str] = None
     parent_id: Optional[int] = None
     blocks: List[BlockItem] = Field(default_factory=list)
+    database_items: List[DatabaseTaskItem] = Field(default_factory=list)
     tags: List[str] = Field(default_factory=list)
     is_pinned: bool = False
 
@@ -27,9 +42,11 @@ class PageCreateRequest(BaseModel):
 class PageUpdateRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=256)
     icon: Optional[str] = Field(default=None, max_length=32)
+    page_type: Optional[str] = Field(default=None, pattern="^(note|database|daily)$")
     cover_gradient: Optional[str] = None
     parent_id: Optional[int] = None
     blocks: Optional[List[BlockItem]] = None
+    database_items: Optional[List[DatabaseTaskItem]] = None
     tags: Optional[List[str]] = None
     is_pinned: Optional[bool] = None
 
@@ -50,6 +67,17 @@ class TextImportRequest(BaseModel):
     raw_text: str = Field(..., min_length=10, max_length=200000)
     icon: str = "📥"
     parent_id: Optional[int] = None
+
+
+class FlashcardCreateRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+    answer: str = Field(..., min_length=2, max_length=4000)
+    page_id: Optional[int] = None
+    page_title: str = "Workspace"
+
+
+class FlashcardReviewRequest(BaseModel):
+    rating: str = Field(..., pattern="^(again|hard|good|easy)$")
 
 
 class SettingsUpdateRequest(BaseModel):
