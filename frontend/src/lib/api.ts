@@ -5,6 +5,8 @@ import type {
   FlashcardItem,
   KnowledgeGraphData,
   PageDetail,
+  PageSummary,
+  RagCitation,
   RagResponse,
   SearchHit,
 } from "./types";
@@ -12,9 +14,23 @@ import type {
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+function authHeaders(extra?: HeadersInit): HeadersInit {
+  const token =
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("cortex_api_token") || ""
+      : "";
+  const base: Record<string, string> = {};
+  if (token) base["X-Cortex-Token"] = token;
+  if (extra && !Array.isArray(extra) && !(extra instanceof Headers)) {
+    return { ...base, ...extra };
+  }
+  return base;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    headers: authHeaders(init?.headers),
     cache: "no-store",
   });
   if (!res.ok) {
@@ -26,6 +42,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function fetchPages(): Promise<PageDetail[]> {
   const data = await request<{ pages: PageDetail[] }>("/api/pages");
+  return data.pages;
+}
+
+export async function fetchTrash(): Promise<PageSummary[]> {
+  const data = await request<{ pages: PageSummary[] }>("/api/trash");
   return data.pages;
 }
 
@@ -42,6 +63,7 @@ export async function createPage(body: {
   blocks?: BlockItem[];
   database_items?: DatabaseTaskItem[];
   tags?: string[];
+  cover_gradient?: string;
 }): Promise<PageDetail> {
   const data = await request<{ page: PageDetail }>("/api/pages", {
     method: "POST",
@@ -51,9 +73,11 @@ export async function createPage(body: {
   return data.page;
 }
 
-export async function openDailyNote(): Promise<PageDetail> {
+export async function openDailyNote(date?: string): Promise<PageDetail> {
   const data = await request<{ page: PageDetail }>("/api/pages/daily", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(date ? { date } : {}),
   });
   return data.page;
 }
@@ -63,6 +87,7 @@ export async function updatePage(
   body: Partial<{
     title: string;
     icon: string;
+    cover_gradient: string;
     page_type: "note" | "database" | "daily";
     parent_id: number | null;
     blocks: BlockItem[];
@@ -79,10 +104,30 @@ export async function updatePage(
   return data.page;
 }
 
-export async function deletePage(pageId: number): Promise<void> {
-  await request<{ deleted: boolean }>(`/api/pages/${pageId}`, {
-    method: "DELETE",
-  });
+export async function duplicatePage(pageId: number): Promise<PageDetail> {
+  const data = await request<{ page: PageDetail }>(
+    `/api/pages/${pageId}/duplicate`,
+    { method: "POST" }
+  );
+  return data.page;
+}
+
+export async function restorePage(pageId: number): Promise<PageDetail> {
+  const data = await request<{ page: PageDetail }>(
+    `/api/pages/${pageId}/restore`,
+    { method: "POST" }
+  );
+  return data.page;
+}
+
+export async function deletePage(
+  pageId: number,
+  permanent = false
+): Promise<void> {
+  await request<{ deleted: boolean }>(
+    `/api/pages/${pageId}?permanent=${permanent ? "true" : "false"}`,
+    { method: "DELETE" }
+  );
 }
 
 export async function searchNotes(q: string): Promise<SearchHit[]> {
@@ -109,6 +154,56 @@ export async function askCortexRag(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, top_k: topK }),
   });
+}
+
+export async function streamCortexRag(
+  question: string,
+  topK: number,
+  handlers: {
+    onCitations: (citations: RagCitation[], mode: string) => void;
+    onChunk: (delta: string) => void;
+    onDone: (mode: string) => void;
+  }
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/rag/ask/stream`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ question, top_k: topK }),
+    cache: "no-store",
+  });
+  if (!res.ok || !res.body) {
+    const txt = await res.text();
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() || "";
+    for (const evt of events) {
+      const line = evt
+        .split("\n")
+        .find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const payload = JSON.parse(line.slice(6)) as {
+        type: "citations" | "chunk" | "done";
+        citations?: RagCitation[];
+        mode?: string;
+        delta?: string;
+      };
+      if (payload.type === "citations") {
+        handlers.onCitations(payload.citations || [], payload.mode || "local");
+      } else if (payload.type === "chunk" && payload.delta) {
+        handlers.onChunk(payload.delta);
+      } else if (payload.type === "done") {
+        handlers.onDone(payload.mode || "local");
+      }
+    }
+  }
 }
 
 export async function runAiAssist(body: {
@@ -198,6 +293,31 @@ export async function importFileNote(
     body: form,
   });
   return data.page;
+}
+
+export async function uploadLocalImage(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  const data = await request<{ url: string }>("/api/uploads/image", {
+    method: "POST",
+    body: form,
+  });
+  return `${API_BASE}${data.url}`;
+}
+
+export async function downloadVaultBackup(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/vault`, {
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to export vault archive");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `cortex-vault-${new Date().toISOString().slice(0, 10)}.zip`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function fetchSettings(): Promise<AppSettings> {

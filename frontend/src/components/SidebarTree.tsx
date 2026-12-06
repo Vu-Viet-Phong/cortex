@@ -2,28 +2,42 @@
 
 import { useState } from "react";
 import {
+  Archive,
   Brain,
   CalendarDays,
   ChevronDown,
   ChevronRight,
   FilePlus2,
+  FolderArchive,
   KanbanSquare,
+  Moon,
   Network,
   Pin,
   Plus,
   Search,
   Settings,
   Sparkles,
+  Sun,
+  Trash2,
   UploadCloud,
 } from "lucide-react";
 import type { PageDetail } from "@/lib/types";
 
-export type WorkspaceView = "editor" | "graph" | "rag" | "flashcards";
+export type WorkspaceView =
+  | "editor"
+  | "graph"
+  | "rag"
+  | "flashcards"
+  | "calendar"
+  | "trash";
 
 interface SidebarTreeProps {
   pages: PageDetail[];
+  trashCount: number;
   activePageId: number | null;
   activeView: WorkspaceView;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
   onSelectPage: (id: number) => void;
   onCreatePage: (
     parentId?: number | null,
@@ -33,19 +47,24 @@ interface SidebarTreeProps {
   onSetView: (view: WorkspaceView) => void;
   onOpenSearch: () => void;
   onOpenImport: () => void;
+  onExportVault: () => void;
   onOpenSettings: () => void;
 }
 
 export function SidebarTree({
   pages,
+  trashCount,
   activePageId,
   activeView,
+  theme,
+  onToggleTheme,
   onSelectPage,
   onCreatePage,
   onOpenDaily,
   onSetView,
   onOpenSearch,
   onOpenImport,
+  onExportVault,
   onOpenSettings,
 }: SidebarTreeProps) {
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
@@ -159,18 +178,31 @@ export function SidebarTree({
                 Cortex
               </div>
               <div className="text-[10px] text-slate-300">
-                AI Second Brain v2
+                AI Second Brain v2.1
               </div>
             </div>
           </div>
 
-          <button
-            onClick={onOpenSettings}
-            title="AI Provider Settings"
-            className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onToggleTheme}
+              title={theme === "dark" ? "Switch to Light Glass" : "Switch to Dark Glass"}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+            >
+              {theme === "dark" ? (
+                <Sun className="w-4 h-4 text-amber-300" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-500" />
+              )}
+            </button>
+            <button
+              onClick={onOpenSettings}
+              title="AI & Security Settings"
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Quick Search */}
@@ -194,6 +226,17 @@ export function SidebarTree({
           >
             <CalendarDays className="w-3.5 h-3.5 text-amber-300" />
             Today&apos;s Daily Note
+          </button>
+          <button
+            onClick={() => onSetView("calendar")}
+            className={`w-full flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              activeView === "calendar"
+                ? "bg-white/95 text-slate-900 font-semibold"
+                : "text-slate-100 hover:bg-white/10"
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5 text-sky-300" />
+            Calendar &amp; Deadlines
           </button>
           <button
             onClick={() => onSetView("rag")}
@@ -258,14 +301,44 @@ export function SidebarTree({
           {renderBranch(null)}
         </div>
 
-        {/* Import */}
-        <button
-          onClick={onOpenImport}
-          className="btn-pill-secondary w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-medium cursor-pointer"
-        >
-          <UploadCloud className="w-3.5 h-3.5 text-sky-300" />
-          Import PDF / Markdown
-        </button>
+        {/* Footer Actions: Trash + Import + Vault Backup */}
+        <div className="space-y-1.5 pt-2 border-t border-white/10">
+          <button
+            onClick={() => onSetView("trash")}
+            className={`w-full flex items-center justify-between rounded-xl px-3 py-1.5 text-xs transition cursor-pointer ${
+              activeView === "trash"
+                ? "bg-white/95 text-slate-900 font-semibold"
+                : "text-slate-300 hover:bg-white/10"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Trash2 className="w-3.5 h-3.5 text-rose-300" /> Trash
+            </span>
+            {trashCount > 0 && (
+              <span className="rounded-full bg-rose-500/25 px-1.5 py-0.5 text-[10px] text-rose-200">
+                {trashCount}
+              </span>
+            )}
+          </button>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              onClick={onOpenImport}
+              className="btn-pill-secondary inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium cursor-pointer"
+            >
+              <UploadCloud className="w-3.5 h-3.5 text-sky-300" />
+              Import
+            </button>
+            <button
+              onClick={onExportVault}
+              title="Export Full Vault (.zip)"
+              className="btn-pill-secondary inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium cursor-pointer"
+            >
+              <FolderArchive className="w-3.5 h-3.5 text-emerald-300" />
+              Backup .zip
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
   );

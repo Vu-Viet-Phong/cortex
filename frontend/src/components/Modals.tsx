@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Search, Settings, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, Search, Settings, UploadCloud, X } from "lucide-react";
 import {
   fetchSettings,
   importFileNote,
@@ -39,7 +39,7 @@ export function CommandPaletteModal({
       onClick={onClose}
     >
       <div
-        className="glass-panel w-full max-w-xl p-4 space-y-3 shadow-2xl"
+        className="popover-solid w-full max-w-xl p-4 space-y-3 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-white/15 pb-2.5">
@@ -84,6 +84,55 @@ export function CommandPaletteModal({
               No matching notes found.
             </div>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ConfirmDeleteModal({
+  page,
+  onCancel,
+  onConfirm,
+}: {
+  page: PageDetail | null;
+  onCancel: () => void;
+  onConfirm: (pageId: number) => void;
+}) {
+  if (!page) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+      onClick={onCancel}
+    >
+      <div
+        className="popover-solid w-full max-w-sm p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 text-sm font-semibold text-white">
+          <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0" />
+          Move page to Trash?
+        </div>
+        <p className="text-xs text-slate-300 leading-relaxed">
+          <strong className="text-white">
+            {page.icon} {page.title}
+          </strong>{" "}
+          will be moved to Trash. You can restore it anytime from the Trash view.
+        </p>
+        <div className="flex justify-end gap-2 text-xs">
+          <button
+            onClick={onCancel}
+            className="btn-pill-secondary px-4 py-1.5 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onConfirm(page.id)}
+            className="rounded-full bg-rose-500/85 hover:bg-rose-500 text-white font-semibold px-4 py-1.5 cursor-pointer"
+          >
+            Move to Trash
+          </button>
         </div>
       </div>
     </div>
@@ -139,7 +188,7 @@ export function ImportModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
-      <div className="glass-panel w-full max-w-lg p-6 space-y-4">
+      <div className="popover-solid w-full max-w-lg p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-base font-semibold text-white">
             <UploadCloud className="w-5 h-5 text-sky-300" />
@@ -152,7 +201,7 @@ export function ImportModal({
 
         <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-4 space-y-2.5">
           <div className="text-xs font-semibold text-white">
-            Option A — Upload .PDF / .MD / .TXT (auto-summarized)
+            Option A — Upload .PDF / .MD / .TXT (max 15 MB, auto-summarized)
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -216,10 +265,14 @@ export function SettingsModal({
   const [provider, setProvider] = useState<"local" | "gemini" | "openai">("local");
   const [modelName, setModelName] = useState("gemini-2.5-flash");
   const [apiKey, setApiKey] = useState("");
+  const [cortexToken, setCortexToken] = useState("");
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== "undefined") {
+      setCortexToken(window.localStorage.getItem("cortex_api_token") || "");
+    }
     fetchSettings().then((s) => {
       setSettings(s);
       setProvider(s.provider);
@@ -232,6 +285,13 @@ export function SettingsModal({
   if (!open) return null;
 
   const handleSave = async () => {
+    if (typeof window !== "undefined") {
+      if (cortexToken.trim()) {
+        window.localStorage.setItem("cortex_api_token", cortexToken.trim());
+      } else {
+        window.localStorage.removeItem("cortex_api_token");
+      }
+    }
     const updated = await saveSettings({
       provider,
       model_name: modelName,
@@ -239,16 +299,16 @@ export function SettingsModal({
     });
     setSettings(updated);
     setApiKey("");
-    setSavedMsg("Settings saved locally!");
+    setSavedMsg("Settings encrypted & saved locally!");
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
-      <div className="glass-panel w-full max-w-md p-6 space-y-4">
+      <div className="popover-solid w-full max-w-md p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-base font-semibold text-white">
             <Settings className="w-5 h-5 text-sky-300" />
-            Hybrid AI &amp; RAG Settings
+            Hybrid AI &amp; Security Settings
           </div>
           <button onClick={onClose} className="text-slate-300 hover:text-white cursor-pointer">
             <X className="w-5 h-5" />
@@ -272,10 +332,10 @@ export function SettingsModal({
                 Local Offline RAG (Free, Zero API Key)
               </option>
               <option value="gemini" className="bg-slate-900">
-                Google Gemini API (Grounded RAG Synthesis)
+                Google Gemini API (Encrypted Key, Header Auth)
               </option>
               <option value="openai" className="bg-slate-900">
-                OpenAI API (Grounded RAG Synthesis)
+                OpenAI API (Encrypted Key, Bearer Auth)
               </option>
             </select>
           </label>
@@ -292,7 +352,7 @@ export function SettingsModal({
               </label>
               <label className="block space-y-1">
                 <span className="text-slate-200 font-medium">
-                  API Key{" "}
+                  API Key (encrypted with Fernet){" "}
                   {settings?.has_api_key && (
                     <span className="text-emerald-300">
                       (Saved: {settings.api_key_masked})
@@ -309,6 +369,19 @@ export function SettingsModal({
               </label>
             </>
           )}
+
+          <label className="block space-y-1 pt-2 border-t border-white/10">
+            <span className="text-slate-200 font-medium">
+              Optional Backend API Token (X-Cortex-Token)
+            </span>
+            <input
+              type="password"
+              value={cortexToken}
+              onChange={(e) => setCortexToken(e.target.value)}
+              placeholder="Only needed if CORTEX_API_TOKEN env var is set"
+              className="w-full rounded-full bg-slate-950/55 border border-white/20 px-3.5 py-2 text-white"
+            />
+          </label>
         </div>
 
         {savedMsg && <div className="text-xs text-emerald-300">{savedMsg}</div>}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Brain,
   CheckCircle2,
+  Clock,
   Plus,
   RotateCw,
   Sparkles,
@@ -24,6 +25,7 @@ interface FlashcardStudyViewProps {
 
 export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
   const [cards, setCards] = useState<FlashcardItem[]>([]);
+  const [dueOnly, setDueOnly] = useState(false);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<number>(
@@ -43,14 +45,16 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
     loadCards();
   }, []);
 
-  const current = cards[idx] || null;
+  const visibleCards = dueOnly ? cards.filter((c) => c.is_due !== false) : cards;
+  const safeIdx = visibleCards.length > 0 ? idx % visibleCards.length : 0;
+  const current = visibleCards[safeIdx] || null;
 
   const handleRate = async (rating: "again" | "hard" | "good" | "easy") => {
     if (!current) return;
     await reviewFlashcard(current.id, rating);
     setFlipped(false);
     await loadCards();
-    setIdx((prev) => (cards.length > 1 ? (prev + 1) % cards.length : 0));
+    setIdx((prev) => (visibleCards.length > 1 ? (prev + 1) % visibleCards.length : 0));
   };
 
   const handleGenerate = async () => {
@@ -79,6 +83,7 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
   };
 
   const masteredCount = cards.filter((c) => c.mastery >= 3).length;
+  const dueCount = cards.filter((c) => c.is_due !== false).length;
 
   return (
     <div className="glass-panel flex-1 p-6 space-y-6 overflow-y-auto">
@@ -86,18 +91,32 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
         <div>
           <h2 className="text-lg font-bold text-white flex items-center gap-2">
             <Brain className="w-5 h-5 text-amber-300" />
-            Flashcard Study Mode (Spaced Repetition)
+            Flashcard Study Mode (SM-2 Spaced Repetition)
           </h2>
           <p className="text-xs text-slate-300">
-            Active recall deck auto-generated from your Second Brain notes.
+            Adaptive SM-2 scheduling with ease factor and due-today review queue.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            onClick={() => {
+              setDueOnly((v) => !v);
+              setIdx(0);
+              setFlipped(false);
+            }}
+            className={`rounded-full px-3 py-1.5 border cursor-pointer transition ${
+              dueOnly
+                ? "bg-amber-400/25 border-amber-300/45 text-amber-100 font-semibold"
+                : "bg-slate-950/45 border-white/15 text-slate-200"
+            }`}
+          >
+            {dueOnly ? `Showing Due (${dueCount})` : `All Cards (${cards.length})`}
+          </button>
           <select
             value={selectedPageId}
             onChange={(e) => setSelectedPageId(Number(e.target.value))}
-            className="rounded-full bg-slate-950/55 border border-white/20 px-3 py-1.5 text-white max-w-[220px]"
+            className="rounded-full bg-slate-950/55 border border-white/20 px-3 py-1.5 text-white max-w-[200px]"
           >
             {pages.map((p) => (
               <option key={p.id} value={p.id} className="bg-slate-900">
@@ -116,11 +135,15 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
         </div>
       </div>
 
-      {/* Mastery Stats */}
-      <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto text-center">
+      {/* SM-2 Mastery Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-2xl mx-auto text-center">
         <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3">
           <div className="text-[11px] text-slate-300">Total Cards</div>
           <div className="text-xl font-bold text-white">{cards.length}</div>
+        </div>
+        <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3">
+          <div className="text-[11px] text-slate-300">Due Today</div>
+          <div className="text-xl font-bold text-amber-300">{dueCount}</div>
         </div>
         <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3">
           <div className="text-[11px] text-slate-300">Mastered (Lvl 3+)</div>
@@ -129,9 +152,9 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
           </div>
         </div>
         <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3">
-          <div className="text-[11px] text-slate-300">Current Card</div>
+          <div className="text-[11px] text-slate-300">Card Position</div>
           <div className="text-xl font-bold text-sky-300">
-            {cards.length > 0 ? `${idx + 1} / ${cards.length}` : "0 / 0"}
+            {visibleCards.length > 0 ? `${safeIdx + 1} / ${visibleCards.length}` : "0 / 0"}
           </div>
         </div>
       </div>
@@ -143,14 +166,20 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
             onClick={() => setFlipped((f) => !f)}
             className="rounded-3xl bg-gradient-to-br from-slate-900/90 via-indigo-950/70 to-slate-900/90 border border-white/25 p-8 min-h-[240px] flex flex-col justify-between cursor-pointer shadow-2xl hover:border-white/45 transition"
           >
-            <div className="flex items-center justify-between text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
               <span className="rounded-full bg-white/10 px-3 py-0.5">
                 {current.page_title}
               </span>
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Mastery:{" "}
-                {current.mastery}/5
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1 text-sky-300">
+                  <Clock className="w-3 h-3" />
+                  Interval: {current.interval_days || 0}d • EF: {current.ease_factor ?? 2.5}
+                </span>
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Mastery:{" "}
+                  {current.mastery}/5
+                </span>
+              </div>
             </div>
 
             <div className="py-6 text-center space-y-3">
@@ -178,13 +207,12 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
             </div>
           </div>
 
-          {/* Rating Controls */}
           <div className="grid grid-cols-4 gap-2.5 text-xs">
             {[
-              { id: "again", label: "Again (Reset)", cls: "border-rose-400/40 bg-rose-500/20 text-rose-100" },
-              { id: "hard", label: "Hard", cls: "border-amber-400/40 bg-amber-500/20 text-amber-100" },
-              { id: "good", label: "Good (+1)", cls: "border-sky-400/40 bg-sky-500/20 text-sky-100" },
-              { id: "easy", label: "Easy (+2)", cls: "border-emerald-400/40 bg-emerald-500/20 text-emerald-100" },
+              { id: "again", label: "Again (Now)", cls: "border-rose-400/40 bg-rose-500/20 text-rose-100" },
+              { id: "hard", label: "Hard (SM-2)", cls: "border-amber-400/40 bg-amber-500/20 text-amber-100" },
+              { id: "good", label: "Good (SM-2)", cls: "border-sky-400/40 bg-sky-500/20 text-sky-100" },
+              { id: "easy", label: "Easy (Boost)", cls: "border-emerald-400/40 bg-emerald-500/20 text-emerald-100" },
             ].map((btn) => (
               <button
                 key={btn.id}
@@ -200,7 +228,9 @@ export function FlashcardStudyView({ pages }: FlashcardStudyViewProps) {
         </div>
       ) : (
         <div className="text-center text-sm text-slate-300 py-12">
-          No flashcards yet. Generate from any note above or add one below!
+          {dueOnly
+            ? "All due flashcards reviewed! Switch to All Cards or generate more."
+            : "No flashcards yet. Generate from any note above or add one below!"}
         </div>
       )}
 

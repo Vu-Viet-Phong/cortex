@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
   Download,
   GripVertical,
   Heading1,
@@ -16,6 +18,7 @@ import {
   ListCollapse,
   MessageSquareQuote,
   Minus,
+  Palette,
   PanelRight,
   Pin,
   Plus,
@@ -24,9 +27,15 @@ import {
   Table2,
   Trash2,
   Type,
+  Upload,
   Wand2,
 } from "lucide-react";
-import { generateFlashcardsFromPage, runAiAssist } from "@/lib/api";
+import {
+  API_BASE,
+  generateFlashcardsFromPage,
+  runAiAssist,
+  uploadLocalImage,
+} from "@/lib/api";
 import type { BlockItem, BlockType, PageDetail } from "@/lib/types";
 
 interface BlockEditorProps {
@@ -39,30 +48,30 @@ interface BlockEditorProps {
     updates: Partial<{
       title: string;
       icon: string;
+      cover_gradient: string;
+      parent_id: number | null;
       blocks: BlockItem[];
       is_pinned: boolean;
     }>
   ) => Promise<void>;
+  onDuplicate: (pageId: number) => void;
   onDelete: (pageId: number) => void;
   onOpenFlashcards?: () => void;
 }
 
 const EMOJI_CHOICES = [
-  "🧠",
-  "📝",
-  "📡",
-  "📊",
-  "⚡",
-  "🗄️",
-  "📚",
-  "🕸️",
-  "🚀",
-  "💡",
-  "🔥",
-  "🎯",
-  "📅",
-  "📋",
+  "🧠", "📝", "📡", "📊", "⚡", "🗄️", "📚", "🕸️", "🚀", "💡", "🔥", "🎯", "📅", "📋",
 ];
+
+const COVER_CHOICES = [
+  "from-indigo-500/30 via-purple-500/20 to-rose-400/25",
+  "from-sky-500/30 via-indigo-500/25 to-emerald-400/20",
+  "from-emerald-500/30 via-teal-500/20 to-sky-400/25",
+  "from-amber-500/30 via-orange-500/20 to-rose-500/25",
+  "from-fuchsia-500/30 via-violet-500/20 to-indigo-400/25",
+];
+
+const CODE_LANGUAGES = ["text", "python", "typescript", "sql", "bash", "json", "markdown"];
 
 const SLASH_COMMANDS: Array<{
   type: BlockType;
@@ -78,14 +87,24 @@ const SLASH_COMMANDS: Array<{
   { type: "toggle", label: "Toggle Section", desc: "Collapsible note block", icon: ListCollapse },
   { type: "callout", label: "Callout", desc: "Highlighted note box", icon: Sparkles },
   { type: "table", label: "Table", desc: "Editable grid of cells", icon: Table2 },
-  { type: "code", label: "Code Block", desc: "Monospace code snippet", icon: Code2 },
+  { type: "code", label: "Code Block", desc: "Syntax-labeled snippet", icon: Code2 },
   { type: "quote", label: "Quote", desc: "Emphasized blockquote", icon: MessageSquareQuote },
-  { type: "image", label: "Image Embed", desc: "Embed image URL + caption", icon: ImageIcon },
+  { type: "image", label: "Image Embed", desc: "Upload local image or HTTPS URL", icon: ImageIcon },
   { type: "divider", label: "Divider", desc: "Horizontal rule", icon: Minus },
 ];
 
 function newId(): string {
   return `blk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function isSafeImageSrc(src: string): boolean {
+  if (!src) return false;
+  if (src.startsWith("https://")) return true;
+  if (src.startsWith(`${API_BASE}/api/uploads/`)) return true;
+  if (src.startsWith("http://127.0.0.1:8000/api/uploads/") || src.startsWith("http://localhost:8000/api/uploads/")) {
+    return true;
+  }
+  return false;
 }
 
 export function BlockEditor({
@@ -94,6 +113,7 @@ export function BlockEditor({
   inspectorOpen,
   onToggleInspector,
   onSave,
+  onDuplicate,
   onDelete,
   onOpenFlashcards,
 }: BlockEditorProps) {
@@ -105,11 +125,14 @@ export function BlockEditor({
       : [{ id: newId(), type: "paragraph", content: "" }]
   );
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [coverOpen, setCoverOpen] = useState(false);
   const [slashIdx, setSlashIdx] = useState<number | null>(null);
   const [wikiIdx, setWikiIdx] = useState<number | null>(null);
   const [wikiQuery, setWikiQuery] = useState("");
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [openToggles, setOpenToggles] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingState, setSavingState] = useState<"saved" | "saving">("saved");
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -128,6 +151,7 @@ export function BlockEditor({
     setSlashIdx(null);
     setWikiIdx(null);
     setEmojiOpen(false);
+    setCoverOpen(false);
   }, [page.id, page.blocks.length]);
 
   const scheduleSave = (
@@ -171,6 +195,36 @@ export function BlockEditor({
     updateBlock(idx, { content: val });
   };
 
+  const wrapFocusedText = (prefix: string, suffix = prefix) => {
+    if (focusedIdx === null) return;
+    const b = blocks[focusedIdx];
+    const el = inputRefs.current[b?.id];
+    if (!b || !(el instanceof HTMLTextAreaElement)) return;
+    const start = el.selectionStart ?? b.content.length;
+    const end = el.selectionEnd ?? b.content.length;
+    const selected = b.content.slice(start, end) || "text";
+    const nextVal =
+      b.content.slice(0, start) + prefix + selected + suffix + b.content.slice(end);
+    updateBlock(focusedIdx, { content: nextVal });
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+    }, 10);
+  };
+
+  const handleImageFileUpload = async (idx: number, file: File) => {
+    try {
+      const url = await uploadLocalImage(file);
+      updateBlock(idx, { content: url, caption: blockCaptionFallback(blocks[idx], file.name) });
+      setToast("Uploaded image safely into local vault!");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Image upload failed");
+    }
+  };
+
+  const blockCaptionFallback = (b: BlockItem | undefined, fname: string) =>
+    b?.caption || fname.replace(/\.[^.]+$/, "");
+
   const insertWikiLink = (idx: number, targetTitle: string) => {
     const cur = blocks[idx]?.content || "";
     const replaced = cur.replace(/\[\[([^\[\]]*)$/, `[[${targetTitle}]]`);
@@ -186,6 +240,7 @@ export function BlockEditor({
       type,
       content: type === "divider" ? "" : clean,
       checked: type === "todo" ? false : undefined,
+      language: type === "code" ? cur.language || "python" : undefined,
       details: type === "toggle" ? cur.details || "Hidden toggle details..." : undefined,
       rows:
         type === "table"
@@ -248,9 +303,7 @@ export function BlockEditor({
     try {
       if (action === "flashcards") {
         const fcRes = await generateFlashcardsFromPage(page.id);
-        setToast(
-          `Added ${fcRes.created.length} flashcards to Study Deck (${fcRes.mode})!`
-        );
+        setToast(`Added ${fcRes.created.length} flashcards to Study Deck (${fcRes.mode})!`);
         return;
       }
 
@@ -302,16 +355,61 @@ export function BlockEditor({
   const wikiCandidates = allPages
     .filter((p) => p.id !== page.id && p.title.toLowerCase().includes(wikiQuery))
     .slice(0, 6);
+  const parentCandidates = allPages.filter((p) => p.id !== page.id);
 
   return (
     <div className="glass-panel flex-1 overflow-y-auto flex flex-col">
-      {/* Cover Banner */}
+      {/* Cover Banner + Actions */}
       <div
-        className={`h-20 w-full rounded-t-[20px] bg-gradient-to-r ${page.cover_gradient} border-b border-white/10 px-6 flex items-center justify-end gap-2 shrink-0`}
+        className={`relative h-20 w-full rounded-t-[20px] bg-gradient-to-r ${page.cover_gradient} border-b border-white/10 px-6 flex items-center justify-end gap-2 shrink-0`}
       >
+        <select
+          value={page.parent_id ?? ""}
+          onChange={(e) =>
+            onSave(page.id, {
+              parent_id: e.target.value ? Number(e.target.value) : null,
+            })
+          }
+          title="Move under parent page"
+          className="hidden sm:block rounded-full bg-slate-950/55 border border-white/15 px-2.5 py-1 text-[11px] text-slate-200 max-w-[140px]"
+        >
+          <option value="" className="bg-slate-900">
+            Root Workspace
+          </option>
+          {parentCandidates.map((p) => (
+            <option key={p.id} value={p.id} className="bg-slate-900">
+              ↳ {p.title}
+            </option>
+          ))}
+        </select>
+
         <span className="text-[11px] rounded-full bg-slate-950/55 border border-white/15 px-3 py-1 text-slate-200">
           {savingState === "saving" ? "Saving..." : "Saved locally"}
         </span>
+
+        <button
+          onClick={() => setCoverOpen((o) => !o)}
+          title="Change Cover Gradient"
+          className="p-2 rounded-full bg-slate-950/55 border border-white/15 text-slate-200 hover:bg-slate-950/75 cursor-pointer"
+        >
+          <Palette className="w-3.5 h-3.5" />
+        </button>
+
+        {coverOpen && (
+          <div className="popover-solid absolute top-16 right-28 z-50 p-2 flex items-center gap-2">
+            {COVER_CHOICES.map((grad) => (
+              <button
+                key={grad}
+                onClick={() => {
+                  setCoverOpen(false);
+                  onSave(page.id, { cover_gradient: grad });
+                }}
+                className={`w-7 h-7 rounded-full bg-gradient-to-r ${grad} border border-white/40 cursor-pointer hover:scale-110 transition`}
+              />
+            ))}
+          </div>
+        )}
+
         <button
           onClick={() => onSave(page.id, { is_pinned: !page.is_pinned })}
           title={page.is_pinned ? "Unpin page" : "Pin page"}
@@ -322,6 +420,13 @@ export function BlockEditor({
           }`}
         >
           <Pin className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={() => onDuplicate(page.id)}
+          title="Duplicate Page"
+          className="p-2 rounded-full bg-slate-950/55 border border-white/15 text-slate-200 hover:bg-slate-950/75 cursor-pointer"
+        >
+          <Copy className="w-3.5 h-3.5" />
         </button>
         <button
           onClick={exportMarkdown}
@@ -343,7 +448,7 @@ export function BlockEditor({
         </button>
         <button
           onClick={() => onDelete(page.id)}
-          title="Delete Page"
+          title="Move Page to Trash"
           className="p-2 rounded-full bg-slate-950/55 border border-white/15 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -391,7 +496,7 @@ export function BlockEditor({
           />
         </div>
 
-        {/* Tags & Inline AI Bar */}
+        {/* Tags, Inline Formatting Bar & AI Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
           <div className="flex flex-wrap items-center gap-1.5">
             {page.tags.map((t) => (
@@ -402,11 +507,40 @@ export function BlockEditor({
                 #{t}
               </span>
             ))}
-            {page.tags.length === 0 && (
-              <span className="text-[11px] text-slate-400">
-                Add #tags anywhere
-              </span>
-            )}
+            <div className="flex items-center gap-1 pl-1 text-[11px] text-slate-300">
+              <button
+                type="button"
+                onClick={() => wrapFocusedText("**")}
+                title="Bold selection"
+                className="rounded bg-white/10 hover:bg-white/20 px-1.5 py-0.5 font-bold cursor-pointer"
+              >
+                B
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapFocusedText("*")}
+                title="Italic selection"
+                className="rounded bg-white/10 hover:bg-white/20 px-1.5 py-0.5 italic cursor-pointer"
+              >
+                I
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapFocusedText("`")}
+                title="Inline code"
+                className="rounded bg-white/10 hover:bg-white/20 px-1.5 py-0.5 font-mono cursor-pointer"
+              >
+                {`</>`}
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapFocusedText("[[", "]]")}
+                title="Wrap as WikiLink"
+                className="rounded bg-white/10 hover:bg-white/20 px-1.5 py-0.5 cursor-pointer"
+              >
+                [[Link]]
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -468,7 +602,6 @@ export function BlockEditor({
                   dragIdx === idx ? "opacity-50" : ""
                 }`}
               >
-                {/* Drag Grip & + Gutter */}
                 <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 pt-1.5 shrink-0 transition">
                   <span
                     title="Drag to reorder block"
@@ -486,7 +619,6 @@ export function BlockEditor({
                   </button>
                 </div>
 
-                {/* Block Content */}
                 <div className="flex-1 min-w-0 relative">
                   {block.type === "divider" ? (
                     <div className="py-3 flex items-center gap-2">
@@ -596,22 +728,41 @@ export function BlockEditor({
                     </div>
                   ) : block.type === "image" ? (
                     <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3 space-y-2">
-                      <input
-                        ref={(el) => {
-                          inputRefs.current[block.id] = el;
-                        }}
-                        value={block.content}
-                        onChange={(e) => updateBlock(idx, { content: e.target.value })}
-                        placeholder="Paste image URL (https://...)..."
-                        className="w-full bg-transparent text-xs text-sky-200 focus:outline-none"
-                      />
-                      {block.content.startsWith("http") && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[block.id] = el;
+                          }}
+                          value={block.content}
+                          onChange={(e) => updateBlock(idx, { content: e.target.value })}
+                          placeholder="Upload image or paste HTTPS URL..."
+                          className="flex-1 bg-transparent text-xs text-sky-200 focus:outline-none"
+                        />
+                        <label className="btn-pill-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] cursor-pointer shrink-0">
+                          <Upload className="w-3 h-3" /> Upload
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/gif,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleImageFileUpload(idx, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      {isSafeImageSrc(block.content) ? (
                         <img
                           src={block.content}
                           alt={block.caption || "Embedded image"}
+                          referrerPolicy="no-referrer"
                           className="max-h-64 rounded-xl object-contain border border-white/10"
                         />
-                      )}
+                      ) : block.content.trim() ? (
+                        <div className="text-[11px] text-amber-300">
+                          Only local uploaded images or HTTPS URLs are rendered for security.
+                        </div>
+                      ) : null}
                       <input
                         value={block.caption || ""}
                         onChange={(e) => updateBlock(idx, { caption: e.target.value })}
@@ -619,13 +770,63 @@ export function BlockEditor({
                         className="w-full bg-transparent text-[11px] text-slate-400 focus:outline-none"
                       />
                     </div>
+                  ) : block.type === "code" ? (
+                    <div className="rounded-2xl bg-slate-950/85 border border-white/15 p-3 space-y-2 font-mono">
+                      <div className="flex items-center justify-between text-[11px] border-b border-white/10 pb-1.5">
+                        <select
+                          value={block.language || "python"}
+                          onChange={(e) => updateBlock(idx, { language: e.target.value })}
+                          className="rounded bg-white/10 px-2 py-0.5 text-sky-200 focus:outline-none"
+                        >
+                          {CODE_LANGUAGES.map((lang) => (
+                            <option key={lang} value={lang} className="bg-slate-900">
+                              {lang}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(block.content);
+                            setCopiedId(block.id);
+                            setTimeout(() => setCopiedId(null), 1200);
+                          }}
+                          className="inline-flex items-center gap-1 text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          {copiedId === block.id ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" /> Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <textarea
+                        ref={(el) => {
+                          inputRefs.current[block.id] = el;
+                        }}
+                        rows={Math.max(2, block.content.split("\n").length)}
+                        value={block.content}
+                        onFocus={() => setFocusedIdx(idx)}
+                        onChange={(e) => handleContentChange(idx, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setSlashIdx(null);
+                            setWikiIdx(null);
+                          }
+                        }}
+                        placeholder="// Code snippet..."
+                        className="w-full resize-none bg-transparent text-xs text-emerald-200 focus:outline-none leading-relaxed"
+                      />
+                    </div>
                   ) : (
                     <div
                       className={`flex items-start gap-2.5 ${
                         block.type === "callout"
                           ? "rounded-2xl bg-sky-500/15 border border-sky-300/30 p-3.5"
-                          : block.type === "code"
-                          ? "rounded-2xl bg-slate-950/80 border border-white/15 p-3 font-mono"
                           : block.type === "quote"
                           ? "border-l-2 border-amber-300/70 pl-3.5 italic text-slate-200"
                           : ""
@@ -654,23 +855,44 @@ export function BlockEditor({
                           inputRefs.current[block.id] = el;
                         }}
                         rows={
-                          block.type === "code" || block.type === "callout"
+                          block.type === "callout"
                             ? Math.max(2, block.content.split("\n").length)
                             : Math.max(1, Math.ceil((block.content.length + 1) / 74))
                         }
                         value={block.content}
+                        onFocus={() => setFocusedIdx(idx)}
+                        onPaste={async (e) => {
+                          const items = Array.from(e.clipboardData?.items || []);
+                          const imgItem = items.find((it) => it.type.startsWith("image/"));
+                          if (imgItem) {
+                            const f = imgItem.getAsFile();
+                            if (f) {
+                              e.preventDefault();
+                              const url = await uploadLocalImage(f);
+                              const nb: BlockItem = {
+                                id: newId(),
+                                type: "image",
+                                content: url,
+                                caption: "Pasted image",
+                              };
+                              const next = [...blocks.slice(0, idx + 1), nb, ...blocks.slice(idx + 1)];
+                              setBlocks(next);
+                              scheduleSave(title, icon, next);
+                            }
+                          }
+                        }}
                         onChange={(e) => handleContentChange(idx, e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === "Escape") {
                             setSlashIdx(null);
                             setWikiIdx(null);
                             setEmojiOpen(false);
+                            setCoverOpen(false);
                             return;
                           }
                           if (
                             e.key === "Enter" &&
                             !e.shiftKey &&
-                            block.type !== "code" &&
                             block.type !== "callout"
                           ) {
                             e.preventDefault();
@@ -694,7 +916,7 @@ export function BlockEditor({
                         }}
                         placeholder={
                           idx === 0
-                            ? "Type '/' for Slash Commands (Heading, Table, Toggle, Todo...) or '[[' to link notes..."
+                            ? "Type '/' for Slash Commands, '[[' to link notes, or Ctrl+V to paste images..."
                             : "Type '/' for blocks or '[[' to link..."
                         }
                         className={`w-full resize-none bg-transparent focus:outline-none leading-relaxed ${
@@ -704,8 +926,6 @@ export function BlockEditor({
                             ? "text-xl font-semibold text-white pt-2"
                             : block.type === "h3"
                             ? "text-lg font-semibold text-slate-100 pt-1"
-                            : block.type === "code"
-                            ? "text-xs text-emerald-200 font-mono"
                             : block.type === "todo" && block.checked
                             ? "text-sm text-slate-400 line-through"
                             : "text-sm text-slate-100 placeholder:text-slate-500"
@@ -714,7 +934,7 @@ export function BlockEditor({
                     </div>
                   )}
 
-                  {/* Opaque Slash Command Menu with Auto-Flip */}
+                  {/* Opaque Slash Command Menu */}
                   {slashIdx === idx && (
                     <div
                       className={`popover-solid absolute left-0 z-50 w-72 p-2 max-h-72 overflow-y-auto space-y-0.5 ${

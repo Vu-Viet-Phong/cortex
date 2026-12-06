@@ -4,28 +4,41 @@ import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { AskCortexPanel } from "@/components/AskCortexPanel";
 import { BlockEditor } from "@/components/BlockEditor";
+import { CalendarView } from "@/components/CalendarView";
 import { DatabaseView } from "@/components/DatabaseView";
 import { FlashcardStudyView } from "@/components/FlashcardStudyView";
 import { KnowledgeGraphView } from "@/components/KnowledgeGraphView";
 import {
   CommandPaletteModal,
+  ConfirmDeleteModal,
   ImportModal,
   SettingsModal,
 } from "@/components/Modals";
 import { RightInspector } from "@/components/RightInspector";
 import { SidebarTree, type WorkspaceView } from "@/components/SidebarTree";
+import { TrashView } from "@/components/TrashView";
 import {
   createPage,
   deletePage,
+  downloadVaultBackup,
+  duplicatePage,
   fetchPage,
   fetchPages,
+  fetchTrash,
   openDailyNote,
+  restorePage,
   updatePage,
 } from "@/lib/api";
-import type { BlockItem, DatabaseTaskItem, PageDetail } from "@/lib/types";
+import type {
+  BlockItem,
+  DatabaseTaskItem,
+  PageDetail,
+  PageSummary,
+} from "@/lib/types";
 
 export default function CortexWorkspacePage() {
   const [pages, setPages] = useState<PageDetail[]>([]);
+  const [trash, setTrash] = useState<PageSummary[]>([]);
   const [openTabs, setOpenTabs] = useState<PageDetail[]>([]);
   const [activePage, setActivePage] = useState<PageDetail | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>("editor");
@@ -33,7 +46,28 @@ export default function CortexWorkspacePage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PageDetail | null>(null);
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [backendError, setBackendError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const savedTheme =
+      typeof window !== "undefined"
+        ? (window.localStorage.getItem("cortex_theme") as "dark" | "light" | null)
+        : null;
+    const initial = savedTheme === "light" ? "light" : "dark";
+    setTheme(initial);
+    document.documentElement.dataset.theme = initial;
+  }, []);
+
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("cortex_theme", next);
+    }
+  };
 
   const pushTab = (page: PageDetail) => {
     setOpenTabs((prev) => {
@@ -45,8 +79,9 @@ export default function CortexWorkspacePage() {
 
   const loadWorkspace = useCallback(async (selectId?: number) => {
     try {
-      const list = await fetchPages();
+      const [list, trashList] = await Promise.all([fetchPages(), fetchTrash()]);
       setPages(list);
+      setTrash(trashList);
       setBackendError(null);
       const targetId = selectId ?? list[0]?.id;
       if (targetId) {
@@ -119,8 +154,8 @@ export default function CortexWorkspacePage() {
     setActiveView("editor");
   };
 
-  const handleOpenDaily = async () => {
-    const daily = await openDailyNote();
+  const handleOpenDaily = async (dateStr?: string) => {
+    const daily = await openDailyNote(dateStr);
     await loadWorkspace(daily.id);
     setActiveView("editor");
   };
@@ -130,6 +165,8 @@ export default function CortexWorkspacePage() {
     updates: Partial<{
       title: string;
       icon: string;
+      cover_gradient: string;
+      parent_id: number | null;
       blocks: BlockItem[];
       database_items: DatabaseTaskItem[];
       is_pinned: boolean;
@@ -142,10 +179,34 @@ export default function CortexWorkspacePage() {
     setPages(refreshedList);
   };
 
-  const handleDeletePage = async (pageId: number) => {
-    await deletePage(pageId);
+  const handleDuplicatePage = async (pageId: number) => {
+    const dup = await duplicatePage(pageId);
+    await loadWorkspace(dup.id);
+    setActiveView("editor");
+  };
+
+  const requestDeletePage = (pageId: number) => {
+    const target = pages.find((p) => p.id === pageId) || activePage;
+    if (target) setDeleteTarget(target);
+  };
+
+  const confirmSoftDelete = async (pageId: number) => {
+    setDeleteTarget(null);
+    await deletePage(pageId, false);
     setOpenTabs((prev) => prev.filter((t) => t.id !== pageId));
     await loadWorkspace();
+  };
+
+  const handleRestore = async (pageId: number) => {
+    const restored = await restorePage(pageId);
+    await loadWorkspace(restored.id);
+    setActiveView("editor");
+  };
+
+  const handlePermanentDelete = async (pageId: number) => {
+    await deletePage(pageId, true);
+    const trashList = await fetchTrash();
+    setTrash(trashList);
   };
 
   const handleInsertFromCopilot = async (text: string) => {
@@ -174,14 +235,18 @@ export default function CortexWorkspacePage() {
     <div className="min-h-screen p-3 sm:p-4 max-w-[1680px] mx-auto flex flex-col lg:flex-row gap-3.5">
       <SidebarTree
         pages={pages}
+        trashCount={trash.length}
         activePageId={activePage?.id ?? null}
         activeView={activeView}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onSelectPage={handleSelectPage}
         onCreatePage={handleCreatePage}
-        onOpenDaily={handleOpenDaily}
+        onOpenDaily={() => handleOpenDaily()}
         onSetView={setActiveView}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenImport={() => setImportOpen(true)}
+        onExportVault={downloadVaultBackup}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -230,6 +295,18 @@ export default function CortexWorkspacePage() {
               uvicorn backend.app.main:app --reload --port 8000
             </code>
           </div>
+        ) : activeView === "calendar" ? (
+          <CalendarView
+            pages={pages}
+            onOpenPage={handleSelectPage}
+            onOpenDailyDate={(dateStr) => handleOpenDaily(dateStr)}
+          />
+        ) : activeView === "trash" ? (
+          <TrashView
+            items={trash}
+            onRestore={handleRestore}
+            onPermanentDelete={handlePermanentDelete}
+          />
         ) : activeView === "graph" ? (
           <KnowledgeGraphView onOpenPage={handleSelectPage} />
         ) : activeView === "rag" ? (
@@ -240,10 +317,12 @@ export default function CortexWorkspacePage() {
           activePage.page_type === "database" ? (
             <DatabaseView
               page={activePage}
+              allPages={pages}
               inspectorOpen={inspectorOpen}
               onToggleInspector={() => setInspectorOpen((v) => !v)}
               onSave={handleSavePage}
-              onDelete={handleDeletePage}
+              onDuplicate={handleDuplicatePage}
+              onDelete={requestDeletePage}
             />
           ) : (
             <BlockEditor
@@ -252,7 +331,8 @@ export default function CortexWorkspacePage() {
               inspectorOpen={inspectorOpen}
               onToggleInspector={() => setInspectorOpen((v) => !v)}
               onSave={handleSavePage}
-              onDelete={handleDeletePage}
+              onDuplicate={handleDuplicatePage}
+              onDelete={requestDeletePage}
               onOpenFlashcards={() => setActiveView("flashcards")}
             />
           )
@@ -263,7 +343,7 @@ export default function CortexWorkspacePage() {
         )}
       </main>
 
-      {/* Right Inspector Column (Links, Outline, AI Copilot) */}
+      {/* Right Inspector Column */}
       {activeView === "editor" && activePage && inspectorOpen && (
         <RightInspector
           page={activePage}
@@ -276,6 +356,12 @@ export default function CortexWorkspacePage() {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectPage={handleSelectPage}
+      />
+
+      <ConfirmDeleteModal
+        page={deleteTarget}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmSoftDelete}
       />
 
       <ImportModal

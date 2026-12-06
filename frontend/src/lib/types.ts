@@ -43,6 +43,8 @@ export interface PageSummary {
   parent_id: number | null;
   tags: string[];
   is_pinned: boolean;
+  is_deleted?: boolean;
+  deleted_at?: string | null;
   word_count: number;
   created_at: string;
   updated_at: string;
@@ -125,6 +127,11 @@ export interface FlashcardItem {
   question: string;
   answer: string;
   mastery: number;
+  ease_factor?: number;
+  interval_days?: number;
+  repetitions?: number;
+  next_review_at?: string;
+  is_due?: boolean;
   created_at: string;
 }
 

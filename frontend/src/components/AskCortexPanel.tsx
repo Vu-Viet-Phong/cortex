@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowUpRight, Bot, Send, Sparkles, User } from "lucide-react";
-import { askCortexRag } from "@/lib/api";
+import { streamCortexRag } from "@/lib/api";
 import type { RagCitation } from "@/lib/types";
 
 interface AskCortexPanelProps {
@@ -60,27 +60,54 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
     if (!query || loading) return;
     if (!q) setInput("");
 
-    setMessages((prev) => [...prev, { role: "user", text: query }]);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text: query },
+      { role: "assistant", text: "", mode: "streaming..." },
+    ]);
     setLoading(true);
     try {
-      const res = await askCortexRag(query, 4);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          text: res.answer,
-          mode: res.mode,
-          citations: res.citations,
+      await streamCortexRag(query, 4, {
+        onCitations: (citations, mode) => {
+          setMessages((prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last?.role === "assistant") {
+              copy[copy.length - 1] = { ...last, citations, mode };
+            }
+            return copy;
+          });
         },
-      ]);
+        onChunk: (delta) => {
+          setMessages((prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last?.role === "assistant") {
+              copy[copy.length - 1] = { ...last, text: last.text + delta };
+            }
+            return copy;
+          });
+        },
+        onDone: (mode) => {
+          setMessages((prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last?.role === "assistant") {
+              copy[copy.length - 1] = { ...last, mode };
+            }
+            return copy;
+          });
+        },
+      });
     } catch (e) {
-      setMessages((prev) => [
-        ...prev,
-        {
+      setMessages((prev) => {
+        const copy = [...prev];
+        copy[copy.length - 1] = {
           role: "assistant",
           text: e instanceof Error ? e.message : "RAG query failed.",
-        },
-      ]);
+        };
+        return copy;
+      });
     } finally {
       setLoading(false);
     }
@@ -92,11 +119,10 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
         <div>
           <h2 className="text-base font-semibold text-white flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-sky-300" />
-            Ask Cortex — Hybrid RAG Over Your Notes
+            Ask Cortex — Streaming Hybrid RAG
           </h2>
           <p className="text-xs text-slate-300">
-            Searches every block in your workspace using bilingual TF-IDF + SVD
-            semantic retrieval (or optional Gemini/OpenAI synthesis).
+            Searches every block using a cached TF-IDF + SVD index (with optional Gemini/OpenAI synthesis).
           </p>
         </div>
       </div>
@@ -113,8 +139,7 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
                 Query your entire Second Brain
               </div>
               <p className="text-xs text-slate-300">
-                Answers are grounded in your own notes with clickable source
-                citations.
+                Answers stream directly with clickable source citations.
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 max-w-2xl">
@@ -156,7 +181,11 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
                   </div>
                 )}
 
-                <div>{m.role === "assistant" ? renderInlineMarkdown(m.text) : m.text}</div>
+                <div>
+                  {m.role === "assistant"
+                    ? renderInlineMarkdown(m.text || "Retrieving note context...")
+                    : m.text}
+                </div>
 
                 {m.citations && m.citations.length > 0 && (
                   <div className="pt-2 border-t border-white/10 space-y-1.5">
@@ -191,7 +220,6 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
         )}
       </div>
 
-      {/* Input Bar */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -211,7 +239,7 @@ export function AskCortexPanel({ onOpenPage }: AskCortexPanelProps) {
           className="btn-pill-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-xs disabled:opacity-50 cursor-pointer"
         >
           <Send className="w-3.5 h-3.5" />
-          {loading ? "Thinking..." : "Ask"}
+          {loading ? "Streaming..." : "Ask"}
         </button>
       </form>
     </div>

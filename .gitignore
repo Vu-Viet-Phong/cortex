@@ -13,13 +13,16 @@ frontend/dist/
 *.tsbuildinfo
 npm-debug.log*
 
-# Local SQLite database (contains user notes & optional local API keys)
+# Local SQLite database & user uploads (contains user notes, images & encrypted API keys)
 *.db
 *.sqlite
 *.sqlite3
+backend/uploads/
 
 # Secrets & env
 .env
 .env.local
+.cortex_secret.key
+backend/.cortex_secret.key
 .DS_Store
 Thumbs.db

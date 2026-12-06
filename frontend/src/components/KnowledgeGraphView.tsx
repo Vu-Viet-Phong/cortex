@@ -19,6 +19,14 @@ const PALETTE = [
   "#F472B6",
 ];
 
+const escapeHtml = (str: string) =>
+  str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 export function KnowledgeGraphView({ onOpenPage }: KnowledgeGraphViewProps) {
   const [graph, setGraph] = useState<KnowledgeGraphData | null>(null);
   const [showSemantic, setShowSemantic] = useState(true);
@@ -87,7 +95,9 @@ export function KnowledgeGraphView({ onOpenPage }: KnowledgeGraphViewProps) {
               };
             };
             if (item.dataType === "node") {
-              return `<b>${item.data.icon} ${item.data.title}</b><br/>Connections: ${item.data.degree}<br/><i>Click to open note</i>`;
+              const safeIcon = escapeHtml(item.data.icon || "📝");
+              const safeTitle = escapeHtml(item.data.title || "Untitled");
+              return `<b>${safeIcon} ${safeTitle}</b><br/>Connections: ${Number(item.data.degree || 0)}<br/><i>Click to open note</i>`;
             }
             return `${item.data.kind === "wikilink" ? "Explicit [[WikiLink]]" : `AI Semantic Similarity (${Math.round((item.data.weight || 0) * 100)}%)`}`;
           },
