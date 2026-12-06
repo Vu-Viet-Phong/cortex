@@ -8,6 +8,9 @@ export type BlockType =
   | "callout"
   | "code"
   | "quote"
+  | "toggle"
+  | "table"
+  | "image"
   | "divider";
 
 export interface BlockItem {
@@ -16,6 +19,19 @@ export interface BlockItem {
   content: string;
   checked?: boolean;
   language?: string;
+  details?: string;
+  caption?: string;
+  rows?: string[][];
+}
+
+export interface DatabaseTaskItem {
+  id: string;
+  title: string;
+  status: "To Do" | "In Progress" | "Done";
+  priority: "High" | "Medium" | "Low";
+  due_date: string;
+  tag: string;
+  notes: string;
 }
 
 export interface PageSummary {
@@ -23,6 +39,7 @@ export interface PageSummary {
   title: string;
   icon: string;
   cover_gradient: string;
+  page_type: "note" | "database" | "daily";
   parent_id: number | null;
   tags: string[];
   is_pinned: boolean;
@@ -41,6 +58,7 @@ export interface RelatedPage {
 
 export interface PageDetail extends PageSummary {
   blocks: BlockItem[];
+  database_items: DatabaseTaskItem[];
   content_text: string;
   backlinks?: PageSummary[];
   outgoing_links?: PageSummary[];
@@ -98,6 +116,16 @@ export interface RagResponse {
   mode: string;
   answer: string;
   citations: RagCitation[];
+}
+
+export interface FlashcardItem {
+  id: number;
+  page_id: number | null;
+  page_title: string;
+  question: string;
+  answer: string;
+  mastery: number;
+  created_at: string;
 }
 
 export interface AppSettings {

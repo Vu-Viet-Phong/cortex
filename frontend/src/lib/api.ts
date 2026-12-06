@@ -1,6 +1,8 @@
 import type {
   AppSettings,
   BlockItem,
+  DatabaseTaskItem,
+  FlashcardItem,
   KnowledgeGraphData,
   PageDetail,
   RagResponse,
@@ -35,8 +37,10 @@ export async function fetchPage(pageId: number): Promise<PageDetail> {
 export async function createPage(body: {
   title?: string;
   icon?: string;
+  page_type?: "note" | "database" | "daily";
   parent_id?: number | null;
   blocks?: BlockItem[];
+  database_items?: DatabaseTaskItem[];
   tags?: string[];
 }): Promise<PageDetail> {
   const data = await request<{ page: PageDetail }>("/api/pages", {
@@ -47,13 +51,22 @@ export async function createPage(body: {
   return data.page;
 }
 
+export async function openDailyNote(): Promise<PageDetail> {
+  const data = await request<{ page: PageDetail }>("/api/pages/daily", {
+    method: "POST",
+  });
+  return data.page;
+}
+
 export async function updatePage(
   pageId: number,
   body: Partial<{
     title: string;
     icon: string;
+    page_type: "note" | "database" | "daily";
     parent_id: number | null;
     blocks: BlockItem[];
+    database_items: DatabaseTaskItem[];
     tags: string[];
     is_pinned: boolean;
   }>
@@ -113,6 +126,50 @@ export async function runAiAssist(body: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+export async function fetchFlashcards(): Promise<FlashcardItem[]> {
+  const data = await request<{ cards: FlashcardItem[] }>("/api/flashcards");
+  return data.cards;
+}
+
+export async function createFlashcard(body: {
+  question: string;
+  answer: string;
+  page_id?: number | null;
+  page_title?: string;
+}): Promise<FlashcardItem> {
+  const data = await request<{ card: FlashcardItem }>("/api/flashcards", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return data.card;
+}
+
+export async function generateFlashcardsFromPage(
+  pageId: number
+): Promise<{ created: FlashcardItem[]; mode: string }> {
+  return request(`/api/flashcards/generate/${pageId}`, { method: "POST" });
+}
+
+export async function reviewFlashcard(
+  cardId: number,
+  rating: "again" | "hard" | "good" | "easy"
+): Promise<FlashcardItem> {
+  const data = await request<{ card: FlashcardItem }>(
+    `/api/flashcards/${cardId}/review`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating }),
+    }
+  );
+  return data.card;
+}
+
+export async function deleteFlashcard(cardId: number): Promise<void> {
+  await request(`/api/flashcards/${cardId}`, { method: "DELETE" });
 }
 
 export async function importTextNote(body: {

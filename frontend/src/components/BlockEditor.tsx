@@ -2,30 +2,38 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Download,
+  GripVertical,
   Heading1,
   Heading2,
+  Image as ImageIcon,
   Link2,
   List,
+  ListCollapse,
   MessageSquareQuote,
   Minus,
+  PanelRight,
   Pin,
   Plus,
   Sparkles,
   Square,
+  Table2,
   Trash2,
   Type,
   Wand2,
 } from "lucide-react";
-import { runAiAssist } from "@/lib/api";
+import { generateFlashcardsFromPage, runAiAssist } from "@/lib/api";
 import type { BlockItem, BlockType, PageDetail } from "@/lib/types";
 
 interface BlockEditorProps {
   page: PageDetail;
   allPages: PageDetail[];
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
   onSave: (
     pageId: number,
     updates: Partial<{
@@ -36,7 +44,7 @@ interface BlockEditorProps {
     }>
   ) => Promise<void>;
   onDelete: (pageId: number) => void;
-  onSelectPage: (pageId: number) => void;
+  onOpenFlashcards?: () => void;
 }
 
 const EMOJI_CHOICES = [
@@ -52,6 +60,8 @@ const EMOJI_CHOICES = [
   "💡",
   "🔥",
   "🎯",
+  "📅",
+  "📋",
 ];
 
 const SLASH_COMMANDS: Array<{
@@ -65,9 +75,12 @@ const SLASH_COMMANDS: Array<{
   { type: "h2", label: "Heading 2", desc: "Medium subheading", icon: Heading2 },
   { type: "todo", label: "To-do List", desc: "Trackable task checkbox", icon: CheckSquare },
   { type: "bullet", label: "Bullet List", desc: "Simple bulleted item", icon: List },
+  { type: "toggle", label: "Toggle Section", desc: "Collapsible note block", icon: ListCollapse },
   { type: "callout", label: "Callout", desc: "Highlighted note box", icon: Sparkles },
+  { type: "table", label: "Table", desc: "Editable grid of cells", icon: Table2 },
   { type: "code", label: "Code Block", desc: "Monospace code snippet", icon: Code2 },
   { type: "quote", label: "Quote", desc: "Emphasized blockquote", icon: MessageSquareQuote },
+  { type: "image", label: "Image Embed", desc: "Embed image URL + caption", icon: ImageIcon },
   { type: "divider", label: "Divider", desc: "Horizontal rule", icon: Minus },
 ];
 
@@ -78,9 +91,11 @@ function newId(): string {
 export function BlockEditor({
   page,
   allPages,
+  inspectorOpen,
+  onToggleInspector,
   onSave,
   onDelete,
-  onSelectPage,
+  onOpenFlashcards,
 }: BlockEditorProps) {
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.icon);
@@ -93,8 +108,11 @@ export function BlockEditor({
   const [slashIdx, setSlashIdx] = useState<number | null>(null);
   const [wikiIdx, setWikiIdx] = useState<number | null>(null);
   const [wikiQuery, setWikiQuery] = useState("");
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [openToggles, setOpenToggles] = useState<Record<string, boolean>>({});
   const [savingState, setSavingState] = useState<"saved" | "saving">("saved");
   const [aiBusy, setAiBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRefs = useRef<Record<string, HTMLTextAreaElement | HTMLInputElement | null>>({});
@@ -110,7 +128,7 @@ export function BlockEditor({
     setSlashIdx(null);
     setWikiIdx(null);
     setEmojiOpen(false);
-  }, [page.id]);
+  }, [page.id, page.blocks.length]);
 
   const scheduleSave = (
     nextTitle: string,
@@ -142,7 +160,6 @@ export function BlockEditor({
       setSlashIdx(null);
     }
 
-    // Detect trailing [[query for WikiLink autocomplete
     const wikiMatch = val.match(/\[\[([^\[\]]*)$/);
     if (wikiMatch) {
       setWikiIdx(idx);
@@ -165,11 +182,23 @@ export function BlockEditor({
   const applySlashType = (idx: number, type: BlockType) => {
     const cur = blocks[idx];
     const clean = cur.content.startsWith("/") ? cur.content.slice(1) : cur.content;
-    updateBlock(idx, {
+    const patch: Partial<BlockItem> = {
       type,
       content: type === "divider" ? "" : clean,
       checked: type === "todo" ? false : undefined,
-    });
+      details: type === "toggle" ? cur.details || "Hidden toggle details..." : undefined,
+      rows:
+        type === "table"
+          ? cur.rows || [
+              ["Column 1", "Column 2", "Column 3"],
+              ["Item A", "Details", "Status"],
+            ]
+          : undefined,
+    };
+    if (type === "toggle") {
+      setOpenToggles((p) => ({ ...p, [cur.id]: true }));
+    }
+    updateBlock(idx, patch);
     setSlashIdx(null);
     setTimeout(() => inputRefs.current[cur.id]?.focus(), 20);
   };
@@ -196,32 +225,54 @@ export function BlockEditor({
     setTimeout(() => inputRefs.current[prevId]?.focus(), 20);
   };
 
+  const handleDropBlock = (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) return;
+    const next = [...blocks];
+    const [moved] = next.splice(dragIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    setBlocks(next);
+    setDragIdx(null);
+    scheduleSave(title, icon, next);
+  };
+
   const handleAiAction = async (
     action: "summarize" | "action_items" | "flashcards" | "polish" | "auto_link"
   ) => {
     const fullText = blocks
-      .map((b) => b.content)
-      .filter(Boolean)
+      .map((b) => `${b.content} ${b.details || ""}`)
+      .filter((s) => s.trim())
       .join("\n");
     if (!fullText.trim()) return;
     setAiBusy(action);
+    setToast(null);
     try {
+      if (action === "flashcards") {
+        const fcRes = await generateFlashcardsFromPage(page.id);
+        setToast(
+          `Added ${fcRes.created.length} flashcards to Study Deck (${fcRes.mode})!`
+        );
+        return;
+      }
+
       const res = await runAiAssist({
         action,
         text: fullText,
         page_id: page.id,
       });
       if (action === "auto_link") {
-        // Apply auto-linked text back across paragraph/bullet/todo blocks
         const updatedLines = res.result.split("\n");
         let ptr = 0;
         const nextBlocks = blocks.map((b) => {
           if (!b.content.trim() || ptr >= updatedLines.length) return b;
-          const nextContent = updatedLines[ptr++];
-          return { ...b, content: nextContent };
+          return { ...b, content: updatedLines[ptr++] };
         });
         setBlocks(nextBlocks);
         await onSave(page.id, { title, icon, blocks: nextBlocks });
+        setToast(
+          res.linked_titles?.length
+            ? `Linked ${res.linked_titles.length} pages automatically!`
+            : "No unlinked matching page titles found."
+        );
       } else {
         const aiBlock: BlockItem = {
           id: newId(),
@@ -249,20 +300,16 @@ export function BlockEditor({
   };
 
   const wikiCandidates = allPages
-    .filter(
-      (p) =>
-        p.id !== page.id &&
-        p.title.toLowerCase().includes(wikiQuery)
-    )
+    .filter((p) => p.id !== page.id && p.title.toLowerCase().includes(wikiQuery))
     .slice(0, 6);
 
   return (
     <div className="glass-panel flex-1 overflow-y-auto flex flex-col">
       {/* Cover Banner */}
       <div
-        className={`h-24 w-full rounded-t-[20px] bg-gradient-to-r ${page.cover_gradient} border-b border-white/10 px-8 flex items-center justify-end gap-2`}
+        className={`h-20 w-full rounded-t-[20px] bg-gradient-to-r ${page.cover_gradient} border-b border-white/10 px-6 flex items-center justify-end gap-2 shrink-0`}
       >
-        <span className="text-[11px] rounded-full bg-slate-950/45 border border-white/15 px-3 py-1 text-slate-200">
+        <span className="text-[11px] rounded-full bg-slate-950/55 border border-white/15 px-3 py-1 text-slate-200">
           {savingState === "saving" ? "Saving..." : "Saved locally"}
         </span>
         <button
@@ -271,7 +318,7 @@ export function BlockEditor({
           className={`p-2 rounded-full border transition cursor-pointer ${
             page.is_pinned
               ? "bg-amber-400/25 border-amber-300/45 text-amber-200"
-              : "bg-slate-950/45 border-white/15 text-slate-200 hover:bg-slate-950/70"
+              : "bg-slate-950/55 border-white/15 text-slate-200 hover:bg-slate-950/75"
           }`}
         >
           <Pin className="w-3.5 h-3.5" />
@@ -279,21 +326,32 @@ export function BlockEditor({
         <button
           onClick={exportMarkdown}
           title="Export Markdown"
-          className="p-2 rounded-full bg-slate-950/45 border border-white/15 text-slate-200 hover:bg-slate-950/70 cursor-pointer"
+          className="p-2 rounded-full bg-slate-950/55 border border-white/15 text-slate-200 hover:bg-slate-950/75 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
         </button>
         <button
+          onClick={onToggleInspector}
+          title="Toggle Right Inspector & AI Copilot"
+          className={`p-2 rounded-full border transition cursor-pointer ${
+            inspectorOpen
+              ? "bg-white/90 text-slate-900 border-white"
+              : "bg-slate-950/55 border-white/15 text-slate-200 hover:bg-slate-950/75"
+          }`}
+        >
+          <PanelRight className="w-3.5 h-3.5" />
+        </button>
+        <button
           onClick={() => onDelete(page.id)}
           title="Delete Page"
-          className="p-2 rounded-full bg-slate-950/45 border border-white/15 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+          className="p-2 rounded-full bg-slate-950/55 border border-white/15 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Editor Body */}
-      <div className="max-w-3xl w-full mx-auto px-6 sm:px-10 py-6 space-y-5 flex-1">
+      {/* Editor Canvas */}
+      <div className="max-w-3xl w-full mx-auto px-6 sm:px-10 py-6 space-y-5 flex-1 pb-40">
         {/* Icon + Title */}
         <div className="flex items-start gap-3 relative">
           <button
@@ -305,7 +363,7 @@ export function BlockEditor({
           </button>
 
           {emojiOpen && (
-            <div className="absolute top-12 left-0 z-30 glass-panel p-2.5 grid grid-cols-6 gap-1.5 shadow-xl">
+            <div className="popover-solid absolute top-12 left-0 z-40 p-2.5 grid grid-cols-7 gap-1.5">
               {EMOJI_CHOICES.map((em) => (
                 <button
                   key={em}
@@ -346,7 +404,7 @@ export function BlockEditor({
             ))}
             {page.tags.length === 0 && (
               <span className="text-[11px] text-slate-400">
-                Tip: add #tags anywhere in blocks
+                Add #tags anywhere
               </span>
             )}
           </div>
@@ -354,8 +412,8 @@ export function BlockEditor({
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: "summarize", label: "Summarize" },
-              { id: "action_items", label: "Tasks" },
-              { id: "flashcards", label: "Flashcards" },
+              { id: "action_items", label: "Extract Tasks" },
+              { id: "flashcards", label: "+ Study Cards" },
               { id: "auto_link", label: "Auto-Link [[]]" },
             ].map((act) => (
               <button
@@ -370,7 +428,7 @@ export function BlockEditor({
                       | "auto_link"
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-full bg-slate-950/45 border border-white/20 hover:border-sky-300/50 px-2.5 py-1 text-[11px] text-slate-100 cursor-pointer disabled:opacity-50 transition"
+                className="inline-flex items-center gap-1 rounded-full bg-slate-950/55 border border-white/20 hover:border-sky-300/60 px-2.5 py-1 text-[11px] text-slate-100 cursor-pointer disabled:opacity-50 transition"
               >
                 <Wand2 className="w-3 h-3 text-sky-300" />
                 {aiBusy === act.id ? "Working..." : act.label}
@@ -379,255 +437,350 @@ export function BlockEditor({
           </div>
         </div>
 
-        {/* Interactive Blocks */}
+        {toast && (
+          <div className="rounded-2xl bg-emerald-500/15 border border-emerald-300/35 px-4 py-2 text-xs text-emerald-100 flex items-center justify-between">
+            <span>{toast}</span>
+            {onOpenFlashcards && toast.includes("flashcards") && (
+              <button
+                onClick={onOpenFlashcards}
+                className="underline font-semibold cursor-pointer"
+              >
+                Open Study Mode →
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Interactive Drag-and-Drop Blocks */}
         <div className="space-y-1.5">
-          {blocks.map((block, idx) => (
-            <div key={block.id} className="group relative flex items-start gap-2">
-              {/* Block Gutter Controls */}
-              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 pt-1.5 shrink-0 transition">
-                <button
-                  type="button"
-                  onClick={() => addBlockAfter(idx, "paragraph")}
-                  title="Add block below"
-                  className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+          {blocks.map((block, idx) => {
+            const flipUp = idx >= blocks.length - 2 && blocks.length >= 4;
+            const toggleOpen = openToggles[block.id] ?? true;
 
-              {/* Block Renderer */}
-              <div className="flex-1 min-w-0 relative">
-                {block.type === "divider" ? (
-                  <div className="py-3 flex items-center gap-2">
-                    <hr className="flex-1 border-white/20" />
-                    <button
-                      onClick={() => removeBlock(idx)}
-                      className="opacity-0 group-hover:opacity-100 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
-                    >
-                      remove
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    className={`flex items-start gap-2.5 ${
-                      block.type === "callout"
-                        ? "rounded-2xl bg-sky-500/15 border border-sky-300/30 p-3.5"
-                        : block.type === "code"
-                        ? "rounded-2xl bg-slate-950/75 border border-white/15 p-3 font-mono"
-                        : block.type === "quote"
-                        ? "border-l-2 border-amber-300/70 pl-3.5 italic text-slate-200"
-                        : ""
-                    }`}
+            return (
+              <div
+                key={block.id}
+                draggable
+                onDragStart={() => setDragIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => handleDropBlock(idx)}
+                className={`group relative flex items-start gap-1.5 rounded-xl transition ${
+                  dragIdx === idx ? "opacity-50" : ""
+                }`}
+              >
+                {/* Drag Grip & + Gutter */}
+                <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 pt-1.5 shrink-0 transition">
+                  <span
+                    title="Drag to reorder block"
+                    className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white cursor-grab active:cursor-grabbing"
                   >
-                    {block.type === "todo" && (
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addBlockAfter(idx, "paragraph")}
+                    title="Add block below"
+                    className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Block Content */}
+                <div className="flex-1 min-w-0 relative">
+                  {block.type === "divider" ? (
+                    <div className="py-3 flex items-center gap-2">
+                      <hr className="flex-1 border-white/20" />
                       <button
-                        type="button"
-                        onClick={() =>
-                          updateBlock(idx, { checked: !block.checked })
-                        }
-                        className="mt-1 text-sky-300 cursor-pointer"
+                        onClick={() => removeBlock(idx)}
+                        className="opacity-0 group-hover:opacity-100 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
                       >
-                        {block.checked ? (
-                          <CheckSquare className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <Square className="w-4 h-4 text-slate-400" />
-                        )}
+                        remove
                       </button>
-                    )}
-
-                    {block.type === "bullet" && (
-                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-sky-300 shrink-0" />
-                    )}
-
-                    <textarea
-                      ref={(el) => {
-                        inputRefs.current[block.id] = el;
-                      }}
-                      rows={
-                        block.type === "code" || block.type === "callout"
-                          ? Math.max(2, block.content.split("\n").length)
-                          : Math.max(1, Math.ceil((block.content.length + 1) / 76))
-                      }
-                      value={block.content}
-                      onChange={(e) => handleContentChange(idx, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (
-                          e.key === "Enter" &&
-                          !e.shiftKey &&
-                          block.type !== "code" &&
-                          block.type !== "callout"
-                        ) {
-                          e.preventDefault();
-                          if (slashIdx === idx) {
-                            applySlashType(idx, "paragraph");
-                          } else {
-                            const nextType: BlockType =
-                              block.type === "todo" || block.type === "bullet"
-                                ? block.type
-                                : "paragraph";
-                            addBlockAfter(idx, nextType);
-                          }
-                        } else if (
-                          e.key === "Backspace" &&
-                          block.content === "" &&
-                          blocks.length > 1
-                        ) {
-                          e.preventDefault();
-                          removeBlock(idx);
-                        }
-                      }}
-                      placeholder={
-                        idx === 0
-                          ? "Start typing or press '/' for commands, '[[' to link notes..."
-                          : "Type '/' for blocks or '[[' to link..."
-                      }
-                      className={`w-full resize-none bg-transparent focus:outline-none leading-relaxed ${
-                        block.type === "h1"
-                          ? "text-2xl font-bold text-white"
-                          : block.type === "h2"
-                          ? "text-xl font-semibold text-white pt-2"
-                          : block.type === "h3"
-                          ? "text-lg font-semibold text-slate-100 pt-1"
-                          : block.type === "code"
-                          ? "text-xs text-emerald-200 font-mono"
-                          : block.type === "todo" && block.checked
-                          ? "text-sm text-slate-400 line-through"
-                          : "text-sm text-slate-100 placeholder:text-slate-500"
-                      }`}
-                    />
-                  </div>
-                )}
-
-                {/* Slash Command Menu */}
-                {slashIdx === idx && (
-                  <div className="absolute left-0 top-full mt-1 z-30 w-64 glass-panel p-2 shadow-2xl space-y-0.5">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">
-                      Turn block into
                     </div>
-                    {SLASH_COMMANDS.map((cmd) => {
-                      const Icon = cmd.icon;
-                      return (
+                  ) : block.type === "table" ? (
+                    <div className="rounded-2xl bg-slate-950/45 border border-white/15 p-3 space-y-2 overflow-x-auto">
+                      <table className="w-full text-xs border-collapse">
+                        <tbody>
+                          {(block.rows || [["Col 1", "Col 2"]]).map((row, rIdx) => (
+                            <tr key={rIdx} className={rIdx === 0 ? "bg-white/10 font-semibold" : "border-t border-white/10"}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx} className="p-1.5 border-r border-white/10 last:border-r-0">
+                                  <input
+                                    value={cell}
+                                    onChange={(e) => {
+                                      const nextRows = (block.rows || []).map((r, ri) =>
+                                        ri === rIdx
+                                          ? r.map((c, ci) => (ci === cIdx ? e.target.value : c))
+                                          : r
+                                      );
+                                      updateBlock(idx, { rows: nextRows });
+                                    }}
+                                    className="w-full bg-transparent text-slate-100 focus:outline-none"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
                         <button
-                          key={cmd.type}
                           type="button"
-                          onClick={() => applySlashType(idx, cmd.type)}
-                          className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-white/15 text-slate-100 cursor-pointer"
+                          onClick={() => {
+                            const cols = block.rows?.[0]?.length || 3;
+                            const nextRows = [...(block.rows || []), Array(cols).fill("")];
+                            updateBlock(idx, { rows: nextRows });
+                          }}
+                          className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 cursor-pointer"
                         >
-                          <Icon className="w-3.5 h-3.5 text-sky-300" />
-                          <div>
-                            <div className="font-medium">{cmd.label}</div>
-                            <div className="text-[10px] text-slate-400">
-                              {cmd.desc}
-                            </div>
-                          </div>
+                          + Row
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* [[WikiLink]] Autocomplete Menu */}
-                {wikiIdx === idx && wikiCandidates.length > 0 && (
-                  <div className="absolute left-0 top-full mt-1 z-30 w-72 glass-panel p-2 shadow-2xl space-y-0.5">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400 flex items-center gap-1">
-                      <Link2 className="w-3 h-3" /> Link to existing note
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextRows = (block.rows || [["Col 1"]]).map((r, ri) => [
+                              ...r,
+                              ri === 0 ? `Col ${r.length + 1}` : "",
+                            ]);
+                            updateBlock(idx, { rows: nextRows });
+                          }}
+                          className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 cursor-pointer"
+                        >
+                          + Column
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBlock(idx)}
+                          className="ml-auto text-rose-300 hover:underline cursor-pointer"
+                        >
+                          Delete Table
+                        </button>
+                      </div>
                     </div>
-                    {wikiCandidates.map((cand) => (
-                      <button
-                        key={cand.id}
-                        type="button"
-                        onClick={() => insertWikiLink(idx, cand.title)}
-                        className="w-full flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-white/15 text-slate-100 cursor-pointer"
-                      >
-                        <span>{cand.icon}</span>
-                        <span className="truncate font-medium">
-                          {cand.title}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                  ) : block.type === "toggle" ? (
+                    <div className="rounded-2xl bg-slate-950/35 border border-white/15 p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenToggles((p) => ({ ...p, [block.id]: !toggleOpen }))
+                          }
+                          className="p-0.5 rounded hover:bg-white/15 text-sky-300 cursor-pointer"
+                        >
+                          {toggleOpen ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4" />
+                          )}
+                        </button>
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[block.id] = el;
+                          }}
+                          value={block.content}
+                          onChange={(e) => handleContentChange(idx, e.target.value)}
+                          placeholder="Toggle heading..."
+                          className="flex-1 bg-transparent text-sm font-semibold text-white focus:outline-none"
+                        />
+                      </div>
+                      {toggleOpen && (
+                        <textarea
+                          rows={Math.max(2, (block.details || "").split("\n").length)}
+                          value={block.details || ""}
+                          onChange={(e) => updateBlock(idx, { details: e.target.value })}
+                          placeholder="Collapsible toggle body..."
+                          className="w-full resize-none bg-transparent pl-6 text-xs text-slate-200 focus:outline-none leading-relaxed"
+                        />
+                      )}
+                    </div>
+                  ) : block.type === "image" ? (
+                    <div className="rounded-2xl bg-slate-950/40 border border-white/15 p-3 space-y-2">
+                      <input
+                        ref={(el) => {
+                          inputRefs.current[block.id] = el;
+                        }}
+                        value={block.content}
+                        onChange={(e) => updateBlock(idx, { content: e.target.value })}
+                        placeholder="Paste image URL (https://...)..."
+                        className="w-full bg-transparent text-xs text-sky-200 focus:outline-none"
+                      />
+                      {block.content.startsWith("http") && (
+                        <img
+                          src={block.content}
+                          alt={block.caption || "Embedded image"}
+                          className="max-h-64 rounded-xl object-contain border border-white/10"
+                        />
+                      )}
+                      <input
+                        value={block.caption || ""}
+                        onChange={(e) => updateBlock(idx, { caption: e.target.value })}
+                        placeholder="Optional image caption..."
+                        className="w-full bg-transparent text-[11px] text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex items-start gap-2.5 ${
+                        block.type === "callout"
+                          ? "rounded-2xl bg-sky-500/15 border border-sky-300/30 p-3.5"
+                          : block.type === "code"
+                          ? "rounded-2xl bg-slate-950/80 border border-white/15 p-3 font-mono"
+                          : block.type === "quote"
+                          ? "border-l-2 border-amber-300/70 pl-3.5 italic text-slate-200"
+                          : ""
+                      }`}
+                    >
+                      {block.type === "todo" && (
+                        <button
+                          type="button"
+                          onClick={() => updateBlock(idx, { checked: !block.checked })}
+                          className="mt-1 text-sky-300 cursor-pointer"
+                        >
+                          {block.checked ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-400" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400" />
+                          )}
+                        </button>
+                      )}
+
+                      {block.type === "bullet" && (
+                        <span className="mt-2 h-1.5 w-1.5 rounded-full bg-sky-300 shrink-0" />
+                      )}
+
+                      <textarea
+                        ref={(el) => {
+                          inputRefs.current[block.id] = el;
+                        }}
+                        rows={
+                          block.type === "code" || block.type === "callout"
+                            ? Math.max(2, block.content.split("\n").length)
+                            : Math.max(1, Math.ceil((block.content.length + 1) / 74))
+                        }
+                        value={block.content}
+                        onChange={(e) => handleContentChange(idx, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setSlashIdx(null);
+                            setWikiIdx(null);
+                            setEmojiOpen(false);
+                            return;
+                          }
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            block.type !== "code" &&
+                            block.type !== "callout"
+                          ) {
+                            e.preventDefault();
+                            if (slashIdx === idx) {
+                              applySlashType(idx, "paragraph");
+                            } else {
+                              const nextType: BlockType =
+                                block.type === "todo" || block.type === "bullet"
+                                  ? block.type
+                                  : "paragraph";
+                              addBlockAfter(idx, nextType);
+                            }
+                          } else if (
+                            e.key === "Backspace" &&
+                            block.content === "" &&
+                            blocks.length > 1
+                          ) {
+                            e.preventDefault();
+                            removeBlock(idx);
+                          }
+                        }}
+                        placeholder={
+                          idx === 0
+                            ? "Type '/' for Slash Commands (Heading, Table, Toggle, Todo...) or '[[' to link notes..."
+                            : "Type '/' for blocks or '[[' to link..."
+                        }
+                        className={`w-full resize-none bg-transparent focus:outline-none leading-relaxed ${
+                          block.type === "h1"
+                            ? "text-2xl font-bold text-white"
+                            : block.type === "h2"
+                            ? "text-xl font-semibold text-white pt-2"
+                            : block.type === "h3"
+                            ? "text-lg font-semibold text-slate-100 pt-1"
+                            : block.type === "code"
+                            ? "text-xs text-emerald-200 font-mono"
+                            : block.type === "todo" && block.checked
+                            ? "text-sm text-slate-400 line-through"
+                            : "text-sm text-slate-100 placeholder:text-slate-500"
+                        }`}
+                      />
+                    </div>
+                  )}
+
+                  {/* Opaque Slash Command Menu with Auto-Flip */}
+                  {slashIdx === idx && (
+                    <div
+                      className={`popover-solid absolute left-0 z-50 w-72 p-2 max-h-72 overflow-y-auto space-y-0.5 ${
+                        flipUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
+                      }`}
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Turn block into
+                      </div>
+                      {SLASH_COMMANDS.map((cmd) => {
+                        const Icon = cmd.icon;
+                        return (
+                          <button
+                            key={cmd.type}
+                            type="button"
+                            onClick={() => applySlashType(idx, cmd.type)}
+                            className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-white/15 text-slate-100 cursor-pointer"
+                          >
+                            <Icon className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                            <div>
+                              <div className="font-medium text-white">{cmd.label}</div>
+                              <div className="text-[10px] text-slate-400">{cmd.desc}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Opaque [[WikiLink]] Autocomplete Menu */}
+                  {wikiIdx === idx && wikiCandidates.length > 0 && (
+                    <div
+                      className={`popover-solid absolute left-0 z-50 w-72 p-2 space-y-0.5 ${
+                        flipUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
+                      }`}
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                        <Link2 className="w-3 h-3" /> Link to existing note
+                      </div>
+                      {wikiCandidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => insertWikiLink(idx, cand.title)}
+                          className="w-full flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-white/15 text-slate-100 cursor-pointer"
+                        >
+                          <span>{cand.icon}</span>
+                          <span className="truncate font-medium text-white">
+                            {cand.title}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
-        {/* Add block helper */}
         <button
           onClick={() => addBlockAfter(blocks.length - 1, "paragraph")}
           className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 pt-2 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" /> Add block
         </button>
-
-        {/* Backlinks & AI Related Notes Footer */}
-        <div className="mt-8 pt-5 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-slate-950/35 border border-white/10 p-4 space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <Link2 className="w-3.5 h-3.5 text-sky-300" />
-              Backlinks &amp; Outgoing (
-              {(page.backlinks?.length || 0) + (page.outgoing_links?.length || 0)}
-              )
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(page.backlinks || []).map((b) => (
-                <button
-                  key={`in-${b.id}`}
-                  onClick={() => onSelectPage(b.id)}
-                  className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-300/30 px-2.5 py-1 text-xs text-sky-100 hover:bg-sky-500/25 cursor-pointer"
-                >
-                  <span>{b.icon}</span>
-                  <span>{b.title}</span>
-                  <span className="text-[10px] opacity-70">← in</span>
-                </button>
-              ))}
-              {(page.outgoing_links || []).map((o) => (
-                <button
-                  key={`out-${o.id}`}
-                  onClick={() => onSelectPage(o.id)}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-300/30 px-2.5 py-1 text-xs text-emerald-100 hover:bg-emerald-500/25 cursor-pointer"
-                >
-                  <span>{o.icon}</span>
-                  <span>{o.title}</span>
-                  <ArrowUpRight className="w-3 h-3 opacity-70" />
-                </button>
-              ))}
-              {(page.backlinks?.length || 0) === 0 &&
-                (page.outgoing_links?.length || 0) === 0 && (
-                  <span className="text-xs text-slate-400">
-                    No [[WikiLinks]] connected yet.
-                  </span>
-                )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-slate-950/35 border border-white/10 p-4 space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              AI Semantic Related Notes
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(page.related_pages || []).map((rp) => (
-                <button
-                  key={rp.id}
-                  onClick={() => onSelectPage(rp.id)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/20 cursor-pointer"
-                >
-                  <span>{rp.icon}</span>
-                  <span>{rp.title}</span>
-                  <span className="text-[10px] text-amber-300 font-mono">
-                    {Math.round(rp.similarity * 100)}%
-                  </span>
-                </button>
-              ))}
-              {(page.related_pages?.length || 0) === 0 && (
-                <span className="text-xs text-slate-400">
-                  Add more content to discover semantic neighbors.
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );

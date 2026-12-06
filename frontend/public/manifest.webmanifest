@@ -1,0 +1,16 @@
+{
+  "name": "Cortex — AI Second Brain",
+  "short_name": "Cortex",
+  "description": "Lightweight Notion-style AI Second Brain with Kanban Databases, Knowledge Graph, and Hybrid RAG",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#13192b",
+  "theme_color": "#242b44",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

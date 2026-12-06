@@ -4,7 +4,9 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Cortex — AI Second Brain & Knowledge Graph",
   description:
-    "Lightweight Notion-style block notes with [[WikiLinks]], Knowledge Graph, and Hybrid RAG.",
+    "Lightweight Notion-style block notes with Kanban databases, [[WikiLinks]], Knowledge Graph, Flashcards, and Hybrid RAG.",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg" },
 };
 
 export default function RootLayout({
