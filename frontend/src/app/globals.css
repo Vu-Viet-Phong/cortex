@@ -91,6 +91,21 @@ html[data-theme="light"] .bg-emerald-400\/20 {
   background-color: rgba(16, 185, 129, 0.16) !important;
   border-color: rgba(4, 120, 87, 0.3) !important;
 }
+
+/* Keep dark IDE code blocks vivid even when Light Glass theme is active */
+html[data-theme="light"] .cortex-code-card {
+  color: #f1f5f9 !important;
+}
+html[data-theme="light"] .cortex-code-card .text-slate-100 { color: #f1f5f9 !important; }
+html[data-theme="light"] .cortex-code-card .text-slate-200 { color: #e2e8f0 !important; }
+html[data-theme="light"] .cortex-code-card .text-slate-400 { color: #94a3b8 !important; }
+html[data-theme="light"] .cortex-code-card .text-emerald-300 { color: #6ee7b7 !important; }
+html[data-theme="light"] .cortex-code-card .text-sky-200 { color: #bae6fd !important; }
+html[data-theme="light"] .cortex-code-card .text-sky-300 { color: #7dd3fc !important; }
+html[data-theme="light"] .cortex-code-card .text-amber-200 { color: #fde68a !important; }
+html[data-theme="light"] .cortex-code-card .text-amber-300 { color: #fcd34d !important; }
+html[data-theme="light"] .cortex-code-card .text-violet-300 { color: #c4b5fd !important; }
+html[data-theme="light"] .cortex-code-card .text-white { color: #ffffff !important; }
 html[data-theme="light"] .bg-slate-950\/40,
 html[data-theme="light"] .bg-slate-950\/45,
 html[data-theme="light"] .bg-slate-950\/50,

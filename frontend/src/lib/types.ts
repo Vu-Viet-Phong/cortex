@@ -22,6 +22,8 @@ export interface BlockItem {
   details?: string;
   caption?: string;
   rows?: string[][];
+  col_widths?: number[];
+  row_heights?: number[];
 }
 
 export interface DatabaseTaskItem {

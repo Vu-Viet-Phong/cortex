@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -30,6 +29,10 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
+import {
+  HighlightedCodeBlock,
+  ResizableTableBlock,
+} from "@/components/CodeAndTableBlocks";
 import {
   API_BASE,
   generateFlashcardsFromPage,
@@ -70,8 +73,6 @@ const COVER_CHOICES = [
   "from-amber-500/30 via-orange-500/20 to-rose-500/25",
   "from-fuchsia-500/30 via-violet-500/20 to-indigo-400/25",
 ];
-
-const CODE_LANGUAGES = ["text", "python", "typescript", "sql", "bash", "json", "markdown"];
 
 const SLASH_COMMANDS: Array<{
   type: BlockType;
@@ -132,7 +133,6 @@ export function BlockEditor({
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [openToggles, setOpenToggles] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingState, setSavingState] = useState<"saved" | "saving">("saved");
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -594,8 +594,6 @@ export function BlockEditor({
             return (
               <div
                 key={block.id}
-                draggable
-                onDragStart={() => setDragIdx(idx)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => handleDropBlock(idx)}
                 className={`group relative flex items-start gap-1.5 rounded-xl transition ${
@@ -604,6 +602,9 @@ export function BlockEditor({
               >
                 <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 pt-1.5 shrink-0 transition">
                   <span
+                    draggable
+                    onDragStart={() => setDragIdx(idx)}
+                    onDragEnd={() => setDragIdx(null)}
                     title="Drag to reorder block"
                     className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white cursor-grab active:cursor-grabbing"
                   >
@@ -631,65 +632,11 @@ export function BlockEditor({
                       </button>
                     </div>
                   ) : block.type === "table" ? (
-                    <div className="rounded-2xl bg-slate-950/45 border border-white/15 p-3 space-y-2 overflow-x-auto">
-                      <table className="w-full text-xs border-collapse">
-                        <tbody>
-                          {(block.rows || [["Col 1", "Col 2"]]).map((row, rIdx) => (
-                            <tr key={rIdx} className={rIdx === 0 ? "bg-white/10 font-semibold" : "border-t border-white/10"}>
-                              {row.map((cell, cIdx) => (
-                                <td key={cIdx} className="p-1.5 border-r border-white/10 last:border-r-0">
-                                  <input
-                                    value={cell}
-                                    onChange={(e) => {
-                                      const nextRows = (block.rows || []).map((r, ri) =>
-                                        ri === rIdx
-                                          ? r.map((c, ci) => (ci === cIdx ? e.target.value : c))
-                                          : r
-                                      );
-                                      updateBlock(idx, { rows: nextRows });
-                                    }}
-                                    className="w-full bg-transparent text-slate-100 focus:outline-none"
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cols = block.rows?.[0]?.length || 3;
-                            const nextRows = [...(block.rows || []), Array(cols).fill("")];
-                            updateBlock(idx, { rows: nextRows });
-                          }}
-                          className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 cursor-pointer"
-                        >
-                          + Row
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextRows = (block.rows || [["Col 1"]]).map((r, ri) => [
-                              ...r,
-                              ri === 0 ? `Col ${r.length + 1}` : "",
-                            ]);
-                            updateBlock(idx, { rows: nextRows });
-                          }}
-                          className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 cursor-pointer"
-                        >
-                          + Column
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeBlock(idx)}
-                          className="ml-auto text-rose-300 hover:underline cursor-pointer"
-                        >
-                          Delete Table
-                        </button>
-                      </div>
-                    </div>
+                    <ResizableTableBlock
+                      block={block}
+                      onUpdate={(patch) => updateBlock(idx, patch)}
+                      onRemoveTable={() => removeBlock(idx)}
+                    />
                   ) : block.type === "toggle" ? (
                     <div className="rounded-2xl bg-slate-950/35 border border-white/15 p-3 space-y-2">
                       <div className="flex items-center gap-2">
@@ -771,57 +718,20 @@ export function BlockEditor({
                       />
                     </div>
                   ) : block.type === "code" ? (
-                    <div className="rounded-2xl bg-slate-950/85 border border-white/15 p-3 space-y-2 font-mono">
-                      <div className="flex items-center justify-between text-[11px] border-b border-white/10 pb-1.5">
-                        <select
-                          value={block.language || "python"}
-                          onChange={(e) => updateBlock(idx, { language: e.target.value })}
-                          className="rounded bg-white/10 px-2 py-0.5 text-sky-200 focus:outline-none"
-                        >
-                          {CODE_LANGUAGES.map((lang) => (
-                            <option key={lang} value={lang} className="bg-slate-900">
-                              {lang}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(block.content);
-                            setCopiedId(block.id);
-                            setTimeout(() => setCopiedId(null), 1200);
-                          }}
-                          className="inline-flex items-center gap-1 text-slate-300 hover:text-white cursor-pointer"
-                        >
-                          {copiedId === block.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-400" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" /> Copy
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <textarea
-                        ref={(el) => {
-                          inputRefs.current[block.id] = el;
-                        }}
-                        rows={Math.max(2, block.content.split("\n").length)}
-                        value={block.content}
-                        onFocus={() => setFocusedIdx(idx)}
-                        onChange={(e) => handleContentChange(idx, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            setSlashIdx(null);
-                            setWikiIdx(null);
-                          }
-                        }}
-                        placeholder="// Code snippet..."
-                        className="w-full resize-none bg-transparent text-xs text-emerald-200 focus:outline-none leading-relaxed"
-                      />
-                    </div>
+                    <HighlightedCodeBlock
+                      block={block}
+                      inputRef={(el) => {
+                        inputRefs.current[block.id] = el;
+                      }}
+                      onFocus={() => setFocusedIdx(idx)}
+                      onChange={(val) => handleContentChange(idx, val)}
+                      onLanguageChange={(lang) => updateBlock(idx, { language: lang })}
+                      onEscape={() => {
+                        setSlashIdx(null);
+                        setWikiIdx(null);
+                      }}
+                      onRemove={() => removeBlock(idx)}
+                    />
                   ) : (
                     <div
                       className={`flex items-start gap-2.5 ${

@@ -15,6 +15,8 @@ class BlockItem(BaseModel):
     details: Optional[str] = Field(default=None, max_length=50000)
     caption: Optional[str] = Field(default=None, max_length=512)
     rows: Optional[List[List[str]]] = None
+    col_widths: Optional[List[int]] = None
+    row_heights: Optional[List[int]] = None
 
 
 class DatabaseTaskItem(BaseModel):
